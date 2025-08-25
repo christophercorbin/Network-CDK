@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
-import { Vpcec2SetupStack } from '../lib/vpcec2setup-stack';
+import { NetworkStack } from '../lib/vpcec2setup-stack';
 
 const app = new cdk.App();
-new Vpcec2SetupStack(app, 'Vpcec2SetupStack', {
+new NetworkStack(app, 'NetworkStack', {
   /* If you don't specify 'env', this stack will be environment-agnostic.
    * Account/Region-dependent features and context lookups will not work,
    * but a single synthesized template can be deployed anywhere. */
