@@ -12,7 +12,7 @@ export class NetworkStack extends Stack {
     // =================================================================
     // Okay FULLL CONTROL STEP BYYYY STEPPP
     const vpc = new ec2.CfnVPC(this, 'CNG-Workload', {
-      cidrBlock: '10.205.0.0/16',          // 65,536 total IPs
+      cidrBlock: '10.25.0.0/16',          // 65,536 total IPs
       enableDnsHostnames: true,             // Allow DNS hostnames
       enableDnsSupport: true,               // Enable DNS resolution
       instanceTenancy: 'default',           // Shared hardware
@@ -28,70 +28,112 @@ export class NetworkStack extends Stack {
       tags: [{ key: 'Name', value: 'CNG-Custom-NetworkAcl' }]
     });
 
-    // --- INBOUND ACL RULES ---
-    // Add inbound rules - HTTPS and database access only
-    
-    // Rule 100: Allow HTTPS traffic from within VPC
-    new ec2.CfnNetworkAclEntry(this, 'AllowHttpsInbound', {
+    // --- INBOUND ACL RULES (Most Restrictive) ---
+    // Rule 100: Allow SSM HTTPS traffic from VPC endpoints
+    new ec2.CfnNetworkAclEntry(this, 'AllowSsmHttpsInbound', {
       networkAclId: customNetworkAcl.ref,
       ruleNumber: 100,
       protocol: 6, // TCP
       portRange: { from: 443, to: 443 },
-      cidrBlock: '10.205.0.0/16',
+      cidrBlock: '10.25.0.0/16',
       ruleAction: 'allow'
     });
 
-    // putting all database just so we have it for other projects 
-    // Rule 110: Allow MySQL/Aurora (3306)
-    new ec2.CfnNetworkAclEntry(this, 'AllowMySQLInbound', {
+    // Rule 110: Allow PostgreSQL traffic within VPC (for RDS)
+    new ec2.CfnNetworkAclEntry(this, 'AllowPostgresInbound', {
       networkAclId: customNetworkAcl.ref,
       ruleNumber: 110,
       protocol: 6, // TCP
-      portRange: { from: 3306, to: 3306 },
-      cidrBlock: '10.205.0.0/16',
+      portRange: { from: 5432, to: 5432 },
+      cidrBlock: '10.25.0.0/16',
       ruleAction: 'allow'
     });
 
-    // Rule 120: Allow PostgreSQL (5432)
-    new ec2.CfnNetworkAclEntry(this, 'AllowPostgreSQLInbound', {
+    // Rule 120: Allow ephemeral ports for return traffic (required for stateless ACLs)
+    new ec2.CfnNetworkAclEntry(this, 'AllowEphemeralInbound', {
       networkAclId: customNetworkAcl.ref,
       ruleNumber: 120,
       protocol: 6, // TCP
-      portRange: { from: 5432, to: 5432 },
-      cidrBlock: '10.205.0.0/16',
+      portRange: { from: 32768, to: 65535 }, // Linux ephemeral port range
+      cidrBlock: '10.25.0.0/16',
       ruleAction: 'allow'
     });
 
-    // Rule 130: Allow SQL Server (1433)
-    new ec2.CfnNetworkAclEntry(this, 'AllowSQLServerInbound', {
+    // Rule 130: Allow DNS responses (UDP 53)
+    new ec2.CfnNetworkAclEntry(this, 'AllowDnsResponsesInbound', {
       networkAclId: customNetworkAcl.ref,
       ruleNumber: 130,
-      protocol: 6, // TCP
-      portRange: { from: 1433, to: 1433 },
-      cidrBlock: '10.205.0.0/16',
+      protocol: 17, // UDP
+      portRange: { from: 53, to: 53 },
+      cidrBlock: '10.25.0.0/16',
       ruleAction: 'allow'
     });
 
-    // Rule 200: Allow ephemeral ports for return traffic (required for stateless ACLs)
-    new ec2.CfnNetworkAclEntry(this, 'AllowEphemeralInbound', {
+    // Rule 900: Explicit DENY all other inbound traffic (security best practice)
+    new ec2.CfnNetworkAclEntry(this, 'DenyAllOtherInbound', {
       networkAclId: customNetworkAcl.ref,
-      ruleNumber: 200,
-      protocol: 6, // TCP
-      portRange: { from: 32768, to: 65535 },//double check for security 
-      cidrBlock: '0.0.0.0/0',
-      ruleAction: 'allow'
-    });
-
-    // --- OUTBOUND ACL RULES ---
-    // Rule 100: Allow all outbound traffic (can be restricted further if needed)
-    new ec2.CfnNetworkAclEntry(this, 'AllowAllOutbound', {
-      networkAclId: customNetworkAcl.ref,
-      ruleNumber: 100,
+      ruleNumber: 900,
       protocol: -1, // All protocols
       cidrBlock: '0.0.0.0/0',
+      ruleAction: 'deny'
+    });
+
+    // --- OUTBOUND ACL RULES (Principle of Least Privilege) ---
+    // Rule 100: Allow HTTPS to AWS VPC endpoints only
+    new ec2.CfnNetworkAclEntry(this, 'AllowHttpsToVpcEndpoints', {
+      networkAclId: customNetworkAcl.ref,
+      ruleNumber: 100,
+      protocol: 6, // TCP
+      portRange: { from: 443, to: 443 },
+      cidrBlock: '10.25.0.0/16',
       ruleAction: 'allow',
       egress: true
     });
+
+    // Rule 110: Allow PostgreSQL to RDS within VPC
+    new ec2.CfnNetworkAclEntry(this, 'AllowPostgresOutbound', {
+      networkAclId: customNetworkAcl.ref,
+      ruleNumber: 110,
+      protocol: 6, // TCP
+      portRange: { from: 5432, to: 5432 },
+      cidrBlock: '10.25.0.0/16',
+      ruleAction: 'allow',
+      egress: true
+    });
+
+    // Rule 120: Allow DNS queries (UDP 53)
+    new ec2.CfnNetworkAclEntry(this, 'AllowDnsOutbound', {
+      networkAclId: customNetworkAcl.ref,
+      ruleNumber: 120,
+      protocol: 17, // UDP
+      portRange: { from: 53, to: 53 },
+      cidrBlock: '10.25.0.0/16',
+      ruleAction: 'allow',
+      egress: true
+    });
+
+    // Rule 130: Allow ephemeral ports for outbound connections
+    new ec2.CfnNetworkAclEntry(this, 'AllowEphemeralOutbound', {
+      networkAclId: customNetworkAcl.ref,
+      ruleNumber: 130,
+      protocol: 6, // TCP
+      portRange: { from: 32768, to: 65535 },
+      cidrBlock: '10.25.0.0/16',
+      ruleAction: 'allow',
+      egress: true
+    });
+
+    // Rule 900: Explicit DENY all other outbound traffic
+    new ec2.CfnNetworkAclEntry(this, 'DenyAllOtherOutbound', {
+      networkAclId: customNetworkAcl.ref,
+      ruleNumber: 900,
+      protocol: -1, // All protocols
+      cidrBlock: '0.0.0.0/0',
+      ruleAction: 'deny',
+      egress: true
+    });
+
+    //Check if explicit deny is created via CDK upon deployment.
 
     // =================================================================
     // 3) INTERNET GATEWAY - Public Internet Access
@@ -108,31 +150,15 @@ export class NetworkStack extends Stack {
     });
 
     // =================================================================
-    // 4) SUBNETS - Network Segmentation (2 Public + 2 Private)
+    // 4) SUBNETS - Network Segmentation (2 Private)
     // =================================================================
-    // Create 4 Subnets - Multi-AZ for high availability
-    
-    // --- PUBLIC SUBNETS (Internet accessible) ---
-    const publicSubnet1 = new ec2.CfnSubnet(this, 'PublicSubnet1', {
-      vpcId: vpc.ref,
-      cidrBlock: '10.205.0.0/24',        // 256 IPs
-      availabilityZone: 'us-east-1a',
-      mapPublicIpOnLaunch: true,          // Auto-assign public IPs
-      tags: [{ key: 'Name', value: 'PublicSubnet1' }]
-    });
+    // Create 2 Subnets - Multi-AZ for high availability
 
-    const publicSubnet2 = new ec2.CfnSubnet(this, 'PublicSubnet2', {
-      vpcId: vpc.ref,
-      cidrBlock: '10.205.1.0/24',        // 256 IPs
-      availabilityZone: 'us-east-1b',
-      mapPublicIpOnLaunch: true,          // Auto-assign public IPs
-      tags: [{ key: 'Name', value: 'PublicSubnet2' }]
-    });
 
     // --- PRIVATE SUBNETS (No direct internet access) ---
     const privateSubnet1 = new ec2.CfnSubnet(this, 'PrivateSubnet1', {
       vpcId: vpc.ref,
-      cidrBlock: '10.205.2.0/24',        // 256 IPs
+      cidrBlock: '10.25.0.0/24',        // 256 IPs
       availabilityZone: 'us-east-1a',
       mapPublicIpOnLaunch: false,         // No public IPs
       tags: [{ key: 'Name', value: 'PrivateSubnet1' }]
@@ -140,7 +166,7 @@ export class NetworkStack extends Stack {
 
     const privateSubnet2 = new ec2.CfnSubnet(this, 'PrivateSubnet2', {
       vpcId: vpc.ref,
-      cidrBlock: '10.205.3.0/24',        // 256 IPs
+      cidrBlock: '10.25.10.0/24',        // 256 IPs
       availabilityZone: 'us-east-1b',
       mapPublicIpOnLaunch: false,         // No public IPs
       tags: [{ key: 'Name', value: 'PrivateSubnet2' }]
@@ -153,21 +179,24 @@ export class NetworkStack extends Stack {
     // Security Group for Interface Endpoints - Controls access to VPC endpoints
     const vpceSg = new ec2.CfnSecurityGroup(this, 'VpcEndpointSG', {
       vpcId: vpc.ref,
-      groupDescription: 'Allow HTTPS from VPC to interface endpoints',
-      securityGroupIngress: [{
-        ipProtocol: 'tcp',
-        fromPort: 443,
-        toPort: 443,
-        cidrIp: '10.205.0.0/16',
-        description: 'Allow 443 from VPC'
-      }],
-      securityGroupEgress: [{
-        ipProtocol: 'tcp',
-        fromPort: 443,
-        toPort: 443,
-        cidrIp: '0.0.0.0/0',
-        description: 'Allow 443 egress'
-      }],
+      groupDescription: 'Allow HTTPS from both private subnets to VPC endpoints',
+      securityGroupIngress: [
+        {
+          ipProtocol: 'tcp',
+          fromPort: 443,
+          toPort: 443,
+          cidrIp: '10.25.0.0/24', // PrivateSubnet1
+          description: 'Allow 443 from PrivateSubnet1'
+        },
+        {
+          ipProtocol: 'tcp',
+          fromPort: 443,
+          toPort: 443,
+          cidrIp: '10.25.10.0/24', // PrivateSubnet2
+          description: 'Allow 443 from PrivateSubnet2'
+        }
+      ],
+      // Remove egress rules - use default allow all egress for VPC endpoints
       tags: [{ key: 'Name', value: 'VpcEndpointSG' }]
     });
 
@@ -222,67 +251,73 @@ export class NetworkStack extends Stack {
     // =================================================================
     // 7) SECURITY GROUPS - Instance-Level Security (Stateful)
     // =================================================================
-    // Security Group for the EC2 instance - Restricts traffic to/from instance
-    const privateec2sg = new ec2.CfnSecurityGroup(this, 'Privateec2-ssm', {
+    // Security Group for EC2 SSM access - HTTPS egress only
+    const ec2ssm = new ec2.CfnSecurityGroup(this, 'ec2-ssm', {
       vpcId: vpc.ref,
-      groupDescription: 'Allow HTTPS and database egress only.',
-      // No inbound rules = No inbound access (except via SSM)
+      groupDescription: 'EC2 SSM security group - HTTPS egress only',
+      // NO inbound rules = Zero inbound access (SSM connects outbound)
       securityGroupEgress: [
         {
           ipProtocol: 'tcp',
           fromPort: 443,
           toPort: 443,
-          cidrIp: '10.205.0.0/16',
-          description: 'Allow 443 to VPC'
+          cidrIp: '10.25.0.0/16', // Restricted to VPC CIDR only
+          description: 'Allow HTTPS to VPC endpoints for SSM'
         },
         {
           ipProtocol: 'udp',
           fromPort: 53,
           toPort: 53,
-          cidrIp: '169.254.169.253/32',
-          description: 'Allow UDP/53 to VPC resolver'
-        },
-        {
-          ipProtocol: 'tcp',
-          fromPort: 53,
-          toPort: 53,
-          cidrIp: '169.254.169.253/32',
-          description: 'Allow TCP/53 to VPC resolver'
-        },
-        {
-          ipProtocol: 'tcp',
-          fromPort: 3306,
-          toPort: 3306,
-          cidrIp: '10.205.0.0/16',
-          description: 'Allow MySQL/Aurora to VPC'
-        },
+          cidrIp: '10.25.0.0/16', // DNS queries within VPC only
+          description: 'Allow DNS queries within VPC'
+        }
+      ],
+      tags: [{ key: 'Name', value: 'ec2-ssm' }]
+    });
+
+    // Security Group for EC2 RDS access - PostgreSQL egress only
+    const ec2rds = new ec2.CfnSecurityGroup(this, 'ec2-rds', {
+      vpcId: vpc.ref,
+      groupDescription: 'EC2 RDS security group - PostgreSQL egress only',
+      // NO inbound rules = Zero inbound access
+      securityGroupEgress: [
         {
           ipProtocol: 'tcp',
           fromPort: 5432,
           toPort: 5432,
-          cidrIp: '10.205.0.0/16',
-          description: 'Allow PostgreSQL to VPC'
-        },
-        {
-          ipProtocol: 'tcp',
-          fromPort: 1433,
-          toPort: 1433,
-          cidrIp: '10.205.0.0/16',
-          description: 'Allow SQL Server to VPC'
+          cidrIp: '10.25.0.0/16', // Restricted to VPC CIDR only
+          description: 'Allow PostgreSQL to RDS within VPC'
         }
       ],
-      tags: [{ key: 'Name', value: 'Privateec2-ssm' }]
+      tags: [{ key: 'Name', value: 'ec2-rds' }]
+    });
+
+    // Security Group for RDS Database (for future RDS instance)
+    const rdsSg = new ec2.CfnSecurityGroup(this, 'rds-sg', {
+      vpcId: vpc.ref,
+      groupDescription: 'RDS PostgreSQL security group - EC2 access only',
+      securityGroupIngress: [
+        {
+          ipProtocol: 'tcp',
+          fromPort: 5432,
+          toPort: 5432,
+          sourceSecurityGroupId: ec2rds.ref, // Only from EC2-RDS security group
+          description: 'Allow PostgreSQL from EC2 instances only'
+        }
+      ],
+      // Default egress is sufficient for RDS
+      tags: [{ key: 'Name', value: 'rds-sg' }]
     });
 
     // =================================================================
-    // 8) EC2 INSTANCE - The Actual Server
+    // 8) EC2 INSTANCE - Backup RDS Access server
     // =================================================================
     // EC2 Instance deployed in private subnet with SSM access
     new ec2.CfnInstance(this, 'PrivateEc2', {
       imageId: ec2.MachineImage.latestAmazonLinux2023().getImage(this).imageId,
       instanceType: 't3.micro',                    // Free tier eligible
       subnetId: privateSubnet1.ref,                // Deploy in private subnet
-      securityGroupIds: [privateec2sg.ref],        // Attach security group
+      securityGroupIds: [ec2ssm.ref, ec2rds.ref], // Both separate security groups
       iamInstanceProfile: ec2InstanceProfile.ref,  // Attach IAM permissions
       tags: [{ key: 'Name', value: 'PrivateEc2' }]
     });
@@ -319,15 +354,6 @@ export class NetworkStack extends Stack {
     // =================================================================
     // --- ROUTE TABLE ASSOCIATIONS ---
     // Associate ALL subnets with the SINGLE custom route table
-    new ec2.CfnSubnetRouteTableAssociation(this, 'PublicSubnet1RouteAssociation', {
-      subnetId: publicSubnet1.ref,
-      routeTableId: customRouteTable.ref,
-    });
-
-    new ec2.CfnSubnetRouteTableAssociation(this, 'PublicSubnet2RouteAssociation', {
-      subnetId: publicSubnet2.ref,
-      routeTableId: customRouteTable.ref,
-    });
 
     new ec2.CfnSubnetRouteTableAssociation(this, 'PrivateSubnet1RouteAssociation', {
       subnetId: privateSubnet1.ref,
